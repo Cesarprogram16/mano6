@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+  <title>Corazón Neón Luminoso 💗</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/handpose@latest"></script>
+  <style>
+    body, html {
+      margin: 0; padding: 0;
+      height: 100%; overflow: hidden;
+      background: #000814;
+      touch-action: none;
+    }
+    h1 {
+      position: absolute;
+      top: 20px; left: 0; right: 0;
+      text-align: center;
+      font-size: 2.5rem;
+      color: #e0f7ff;
+      text-shadow: 0 0 30px #40c4ff;
+      z-index: 5;
+      pointer-events: none;
+    }
+    .container {
+      position: relative;
+      width: 100%; height: 100%;
+    }
+    #video { display: none; }
+    #canvas {
+      position: absolute;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+    }
+    #info {
+      position: absolute;
+      bottom: 30px; left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0, 188, 212, 0.2);
+      backdrop-filter: blur(12px);
+      padding: 14px 35px;
+      border-radius: 60px;
+      color: #e0f7ff;
+      font-size: 1.2rem;
+      z-index: 10;
+      box-shadow: 0 0 25px rgba(64, 196, 255, 0.5);
+    }
+  </style>
+</head>
+<body>
+
+<h1>Corazón Neón Luminoso 💙</h1>
+
+<div class="container">
+  <video id="video" autoplay playsinline></video>
+  <canvas id="canvas"></canvas>
+  <div id="info">Toca la pantalla para sonido y mueve tu mano ✋</div>
+</div>
+
+<!-- Tu archivo de sonido -->
+<audio id="heartbeat" loop preload="auto">
+  <source src="corazon.mp3" type="audio/mpeg">
+  Tu navegador no soporta audio.
+</audio>
+
+<script>
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const info = document.getElementById('info');
+const audio = document.getElementById('heartbeat');
+
+let model = null;
+let size = 1.0;
+let targetSize = 1.0;
+let prevDistance = null;
+let frameSkip = 0;
+
+async function setupCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }
+    });
+    video.srcObject = stream;
+    return new Promise(r => video.onloadedmetadata = r);
+  } catch (e) {
+    info.textContent = "Error cámara: " + e.message;
+  }
+}
+
+function drawNeonHeart(x, y, scale) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  
+  const time = Date.now() * 0.003;
+  const pulse = Math.sin(time * 5) * 0.04 + Math.sin(time * 2) * 0.03;
+  
+  ctx.lineWidth = 6 + pulse * 8;
+  ctx.lineCap = 'round';
+  ctx.shadowBlur = 30 + pulse * 50;
+  ctx.shadowColor = '#40c4ff';
+  
+  // Contorno principal (neón brillante)
+  ctx.strokeStyle = '#e0f7ff';
+  ctx.globalAlpha = 0.9 + Math.sin(time * 3) * 0.1;
+  ctx.beginPath();
+  
+  const segments = 100;
+  for (let i = 0; i <= segments; i++) {
+    const angle = (i / segments) * Math.PI * 2;
+    const hx = 16 * Math.pow(Math.sin(angle), 3);
+    const hy = -(13 * Math.cos(angle) - 5 * Math.cos(2 * angle) - 2 * Math.cos(3 * angle) - Math.cos(4 * angle));
+    const px = hx * 8;
+    const py = hy * 8 + pulse * 30;
+    
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.stroke();
+  
+  // Glow interno más suave
+  ctx.lineWidth = 12 + pulse * 10;
+  ctx.globalAlpha = 0.4;
+  ctx.shadowBlur = 60;
+  ctx.strokeStyle = '#0288d1';
+  ctx.stroke();
+  
+  // Partículas pequeñas en el contorno
+  for (let i = 0; i < 20; i++) {
+    const t = (time * 0.5 + i * 0.3) % 1;
+    const angle = t * Math.PI * 2;
+    const hx = 16 * Math.pow(Math.sin(angle), 3);
+    const hy = -(13 * Math.cos(angle) - 5 * Math.cos(2 * angle) - 2 * Math.cos(3 * angle) - Math.cos(4 * angle));
+    const px = hx * 8 + (Math.random() - 0.5) * 10;
+    const py = hy * 8 + pulse * 30 + (Math.random() - 0.5) * 10;
+    
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.7 + Math.sin(time * 10 + i) * 0.3;
+    ctx.beginPath();
+    ctx.arc(px, py, 2 + Math.random() * 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  
+  ctx.restore();
+}
+
+async function detect() {
+  if (!model) return;
+  
+  frameSkip = (frameSkip + 1) % 2;
+  if (frameSkip !== 0) {
+    requestAnimationFrame(detect);
+    return;
+  }
+  
+  const predictions = await model.estimateHands(video);
+  
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = 'rgba(0, 8, 20, 0.15)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  
+  const cw = canvas.width;
+  const ch = canvas.height;
+  const centerX = cw / 2;
+  const centerY = ch / 2 - 40;
+  
+  drawNeonHeart(centerX, centerY, size);
+  
+  if (predictions.length > 0) {
+    const hand = predictions[0];
+    const landmarks = hand.landmarks;
+    
+    const thumb = landmarks[4];
+    const index = landmarks[8];
+    
+    const distance = Math.hypot(thumb[0] - index[0], thumb[1] - index[1]);
+    
+    if (prevDistance !== null) {
+      let openness = (distance - 30) / 150;
+      openness = Math.max(0.1, Math.min(1.6, openness));
+      targetSize = 0.7 + openness * 2.5;
+    }
+    
+    prevDistance = distance;
+  }
+  
+  size += (targetSize - size) * 0.2;
+  
+  // Control de volumen
+  if (audio && audio.readyState >= 2) {
+    const vol = Math.max(0.05, Math.min(1, (size - 0.6) / 2.4));
+    audio.volume = vol;
+  }
+  
+  let msg = size > 2.2 ? "¡Corazón neón gigante! 💙✨" :
+            size < 1.0 ? "Abre más la mano..." :
+            "¡Siente el brillo! 💙";
+  info.textContent = msg;
+  
+  requestAnimationFrame(detect);
+}
+
+async function main() {
+  info.textContent = "Abriendo cámara...";
+  await setupCamera();
+  await video.play();
+  
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+  
+  info.textContent = "Cargando modelo...";
+  model = await handpose.load({ detectionConfidence: 0.7 });
+  
+  info.textContent = "¡Listo! Toca la pantalla para sonido y mueve tu mano";
+  
+  // Activar audio al tocar
+  document.body.addEventListener('touchstart', () => {
+    audio.play().catch(e => console.log("Necesita interacción", e));
+  }, { once: false });
+  
+  detect();
+}
+
+main().catch(err => {
+  info.textContent = "Error: " + err.message;
+  console.error(err);
+});
+
+window.addEventListener('resize', () => {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+});
+</script>
+
+</body>
+</html>
